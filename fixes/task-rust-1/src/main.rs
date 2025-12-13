@@ -1,7 +1,6 @@
 use std::io;
 use std::io::copy;
-use cap_std::ambient_authority;
-use actix_web::{post, App, HttpResponse, HttpServer, Error};
+use actix_web::{post, HttpResponse, Error, web};
 use actix_multipart::form::{json::Json as MPJson, tempfile::TempFile, MultipartForm};
 use serde::Deserialize;
 use cap_std::fs::Dir;
@@ -22,12 +21,11 @@ struct UploadForm {
 const UPLOAD_DIR: &str = "webfiles";
 
 #[post("/file")]
-pub async fn upload_file(MultipartForm(mut form): MultipartForm<UploadForm>) -> Result<HttpResponse, Error> {
+pub async fn upload_file(MultipartForm(mut form): MultipartForm<UploadForm>, upload_dir: web::Data<Dir>) -> Result<HttpResponse, Error> {
     let filename = &form.json.name;
-    let dir = Dir::open_ambient_dir(UPLOAD_DIR, ambient_authority())?;
 
     let mut src =form.file.file.as_file_mut();
-    let mut dest = dir
+    let mut dest = upload_dir
         .create(&filename)
         .map_err(actix_web::error::ErrorForbidden)?;
 
@@ -39,10 +37,20 @@ pub async fn upload_file(MultipartForm(mut form): MultipartForm<UploadForm>) -> 
 
 #[actix_web::main]
 async fn main() -> io::Result<()>{
-    HttpServer::new(|| {
+    use actix_web::{App, HttpServer};
+    use cap_std::ambient_authority;
+
+    HttpServer::new( || {
         App::new().
+            app_data(web::Data::new(
+                Dir::open_ambient_dir(UPLOAD_DIR, ambient_authority())
+                    .expect("Failed to open upload dir")
+                    .try_clone()
+                    .unwrap())
+            ).
             service(upload_file)
-    }).bind(("localhost", 8080))?
-        .run()
-        .await
+    })
+    .bind(("localhost", 8080))?
+    .run()
+    .await
 }
